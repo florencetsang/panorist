@@ -48,16 +48,25 @@ function Highlight({ node }: { node: Extract<Inline, { type: 'annotation' }> }) 
   const onSelect = useContext(AnnotationHandler);
   const { annotation } = node;
   if (!onSelect) return <>{renderInline(node.children)}</>;
+  // A span, not a <button>: buttons can't wrap across lines, so long highlights
+  // would jump to their own line with centered text.
   return (
-    <button
-      type="button"
+    <span
+      role="button"
+      tabIndex={0}
       onClick={() => onSelect(annotation)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(annotation);
+        }
+      }}
       aria-haspopup="dialog"
       title={`${INSIGHT_KIND_LABEL[annotation.kind]}: ${annotation.displayName}`}
-      className={`inline font-[inherit] text-[length:inherit] leading-[inherit] ${HIGHLIGHT[annotation.kind]}`}
+      className={`box-decoration-clone ${HIGHLIGHT[annotation.kind]}`}
     >
       {renderInline(node.children)}
-    </button>
+    </span>
   );
 }
 
