@@ -1,11 +1,14 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CATEGORY_LABELS, CATEGORY_SLUGS, type CategorySlug } from '@panorist/core/categories';
 import { DELIVERY_LABEL } from '@panorist/core/delivery';
 import type { PreferencesPatch, UserWithPreferencesWire } from '@panorist/core/types';
+import { needsUpgrade } from '@panorist/core/api';
 import { useSession } from '../auth/session.tsx';
+import { useFeatures } from '../lib/features.ts';
 import { useFocusLoad } from '../lib/use-load.ts';
 import { Button, Chip, Loading, Notice, Rule, Text } from '../ui/primitives.tsx';
 import { space, useTheme } from '../ui/theme.ts';
@@ -32,7 +35,7 @@ function diff(saved: Draft, draft: Draft): PreferencesPatch {
   return patch;
 }
 
-type Status = 'idle' | 'saving' | 'saved' | 'error';
+type Status = 'idle' | 'saving' | 'saved' | 'error' | 'upgrade';
 
 export function PreferencesScreen() {
   const { api } = useSession();
@@ -57,6 +60,15 @@ function PreferencesForm({ initial }: { initial: Draft }) {
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
   const [status, setStatus] = useState<Status>('idle');
+  const { features } = useFeatures();
+  // Until the plan loads, don't cap: the server enforces it on save anyway.
+  const capped = features !== null && features.plan !== 'premium';
+  const maxDaily = capped ? features.limits.maxDailyCategories : null;
+  const maxWeekly = capped ? features.limits.maxWeeklyCategories : null;
+  // Lists saved on Premium are kept after a downgrade; only the first ones are delivered.
+  const overCap =
+    (maxDaily !== null && saved.dailyCategories.length > maxDaily) ||
+    (maxWeekly !== null && saved.weeklyCategories.length > maxWeekly);
 
   const patch = diff(saved, draft);
   const dirty = Object.keys(patch).length > 0;
@@ -82,7 +94,7 @@ function PreferencesForm({ initial }: { initial: Draft }) {
       setStatus('saved');
     } catch (err) {
       console.warn('[preferences] save failed', err);
-      setStatus('error');
+      setStatus(needsUpgrade(err) ? 'upgrade' : 'error');
     }
   }
 
@@ -91,11 +103,13 @@ function PreferencesForm({ initial }: { initial: Draft }) {
       ? 'Saved. Changes apply from the next delivery.'
       : status === 'error'
         ? 'Couldn’t save. Try again.'
-        : paused
-          ? 'No topics selected — deliveries are paused.'
-          : dirty
-            ? 'You have unsaved changes.'
-            : `Next editions at ${DELIVERY_LABEL}.`;
+        : status === 'upgrade'
+          ? 'That’s more topics than your plan includes.'
+          : paused
+            ? 'No topics selected — deliveries are paused.'
+            : dirty
+              ? 'You have unsaved changes.'
+              : `Next editions at ${DELIVERY_LABEL}.`;
 
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: color.paper }}>
@@ -113,12 +127,24 @@ function PreferencesForm({ initial }: { initial: Draft }) {
           </Text>
         </View>
 
+        {overCap && (
+          <Notice tone="info">
+            You follow more topics than the Free plan includes, so only your first {maxDaily} daily
+            and {maxWeekly} weekly {maxWeekly === 1 ? 'topic is' : 'topics are'} delivered. Remove
+            some, or keep them all with Premium.
+          </Notice>
+        )}
+
         <Section
           title="The Daily"
           description="Every morning, the last day’s news."
           count={draft.dailyCategories.length}
         >
-          <Picker selected={draft.dailyCategories} onToggle={(s) => toggle('dailyCategories', s)} />
+          <Picker
+            selected={draft.dailyCategories}
+            max={maxDaily}
+            onToggle={(s) => toggle('dailyCategories', s)}
+          />
         </Section>
 
         <Section
@@ -128,6 +154,7 @@ function PreferencesForm({ initial }: { initial: Draft }) {
         >
           <Picker
             selected={draft.weeklyCategories}
+            max={maxWeekly}
             onToggle={(s) => toggle('weeklyCategories', s)}
           />
         </Section>
@@ -199,23 +226,44 @@ function Section({
   );
 }
 
+/** `max`: the plan's cap; unselected topics lock once it's reached. Null = no cap. */
 function Picker({
   selected,
+  max,
   onToggle,
 }: {
   selected: readonly CategorySlug[];
+  max: number | null;
   onToggle: (slug: CategorySlug) => void;
 }) {
+  const full = max !== null && selected.length >= max;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space(2) }}>
-      {CATEGORY_SLUGS.map((slug) => (
-        <Chip
-          key={slug}
-          label={CATEGORY_LABELS[slug]}
-          selected={selected.includes(slug)}
-          onPress={() => onToggle(slug)}
-        />
-      ))}
-    </View>
+    <>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space(2) }}>
+        {CATEGORY_SLUGS.map((slug) => {
+          const on = selected.includes(slug);
+          const locked = !on && full;
+          return (
+            <View key={slug} style={{ opacity: locked ? 0.45 : 1 }}>
+              <Chip
+                label={CATEGORY_LABELS[slug]}
+                selected={on}
+                onPress={locked ? undefined : () => onToggle(slug)}
+              />
+            </View>
+          );
+        })}
+      </View>
+      {full && (
+        <Pressable accessibilityRole="link" onPress={() => router.push('/premium')}>
+          <Text variant="small" tone="faint">
+            The Free plan includes {max} {max === 1 ? 'topic' : 'topics'} here.{' '}
+            <Text variant="small" tone="accent">
+              Premium includes them all.
+            </Text>
+          </Text>
+        </Pressable>
+      )}
+    </>
   );
 }

@@ -19,6 +19,7 @@ export default function AppLayout() {
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="reports/[id]" options={{ title: '' }} />
+      <Stack.Screen name="premium" options={{ title: 'Premium', presentation: 'modal' }} />
     </Stack>
   );
 }

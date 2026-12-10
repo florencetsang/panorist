@@ -77,6 +77,39 @@ export const env = {
     return readPositiveInt('AI_GLOBAL_DAILY_LIMIT');
   },
 
+  /**
+   * RevenueCat, the billing source of truth on every platform. Null when
+   * billing isn't configured (plans are then only changed by hand).
+   */
+  revenueCat(): { secretKey: string; stripePublicKey: string | null; entitlement: string } | null {
+    const secretKey = process.env.REVENUECAT_SECRET_KEY;
+    if (!secretKey) return null;
+    return {
+      secretKey,
+      stripePublicKey: process.env.REVENUECAT_STRIPE_PUBLIC_KEY || null,
+      entitlement: process.env.REVENUECAT_ENTITLEMENT || 'premium',
+    };
+  },
+
+  /** Expected `Authorization` header on RevenueCat webhooks; null = reject them all. */
+  revenueCatWebhookAuth(): string | null {
+    return process.env.REVENUECAT_WEBHOOK_AUTH || null;
+  },
+
+  /** Stripe web checkout; null when not configured (the web then shows no checkout). */
+  stripe(): { secretKey: string; priceMonthly: string; priceYearly: string } | null {
+    const secretKey = process.env.STRIPE_SECRET_KEY;
+    const priceMonthly = process.env.STRIPE_PRICE_MONTHLY;
+    const priceYearly = process.env.STRIPE_PRICE_YEARLY;
+    if (!secretKey || !priceMonthly || !priceYearly) return null;
+    return { secretKey, priceMonthly, priceYearly };
+  },
+
+  /** Signing secret of the Stripe webhook endpoint; null = reject Stripe webhooks. */
+  stripeWebhookSecret(): string | null {
+    return process.env.STRIPE_WEBHOOK_SECRET || null;
+  },
+
   vapid(): { publicKey: string; privateKey: string; subject: string } {
     const [publicKey, privateKey, subject] = readRequired(
       ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'],

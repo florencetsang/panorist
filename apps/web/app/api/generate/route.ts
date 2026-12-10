@@ -9,6 +9,7 @@
 
 import { checkCronSecret, secretCheckResponse } from '../../../lib/server/cron-secret.ts';
 import { getUserWithPreferences } from '../../../lib/server/db/users.ts';
+import { getEntitlements } from '../../../lib/server/features.ts';
 import { jsonError, readJsonObject } from '../../../lib/server/http.ts';
 import { generateDueReports } from '../../../lib/server/reports/due-reports.ts';
 import { isUuid } from '@panorist/core/validation';
@@ -27,10 +28,14 @@ export async function POST(request: Request): Promise<Response> {
   if (!isUuid(userId)) return jsonError(400, 'userId (uuid) is required');
 
   try {
-    const user = await getUserWithPreferences(userId);
-    if (!user) return jsonError(404, 'user not found');
+    const [user, entitlements] = await Promise.all([
+      getUserWithPreferences(userId),
+      getEntitlements(userId),
+    ]);
+    if (!user || !entitlements) return jsonError(404, 'user not found');
 
-    const result = await generateDueReports(user, new Date());
+    // Category lists beyond the plan's caps (e.g. after a downgrade) are trimmed.
+    const result = await generateDueReports(user, new Date(), entitlements.limits);
     switch (result.status) {
       case 'nothing-due':
         return Response.json({ dailyReportId: null, weeklyReportId: null });

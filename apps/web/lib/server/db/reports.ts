@@ -42,12 +42,23 @@ export async function saveReport(userId: string, draft: ReportDraft): Promise<Sa
   return { id: (existing[0] as { id: string }).id, created: false };
 }
 
-/** A user's recent reports, newest first. */
-export async function getReportsForUser(userId: string, limit = 60): Promise<Report[]> {
+/**
+ * Briefings older than the plan's history window are hidden, never deleted,
+ * so upgrading brings them back. Null = full history.
+ */
+export type HistoryDays = number | null;
+
+/** A user's recent reports (within the history window), newest first. */
+export async function getReportsForUser(
+  userId: string,
+  historyDays: HistoryDays,
+  limit = 60,
+): Promise<Report[]> {
   const rows = await db()`
     SELECT ${db().unsafe(REPORT_COLUMNS)}
     FROM reports r
     WHERE r.user_id = ${userId}
+      AND (${historyDays}::int IS NULL OR r.created_at >= now() - make_interval(days => ${historyDays}::int))
     ORDER BY r.created_at DESC, r.id DESC
     LIMIT ${limit}
   `;
@@ -82,27 +93,34 @@ const TOPICS_COLUMN = `
 /** Recent reports with their pointers resolved into renderable topics, in a single query. */
 export async function getHydratedReportsForUser(
   userId: string,
+  historyDays: HistoryDays,
   limit = 20,
 ): Promise<HydratedReport[]> {
   const rows = await db()`
     SELECT ${db().unsafe(REPORT_COLUMNS)}, ${db().unsafe(TOPICS_COLUMN)}
     FROM reports r
     WHERE r.user_id = ${userId}
+      AND (${historyDays}::int IS NULL OR r.created_at >= now() - make_interval(days => ${historyDays}::int))
     ORDER BY r.created_at DESC, r.id DESC
     LIMIT ${limit}
   `;
   return rows as HydratedReport[];
 }
 
-/** One of the user's reports with its topics; null when the user has no such report. */
+/**
+ * One of the user's reports with its topics; null when the user has no such
+ * report or it is outside their history window.
+ */
 export async function getHydratedReportForUser(
   userId: string,
   reportId: string,
+  historyDays: HistoryDays,
 ): Promise<HydratedReport | null> {
   const rows = await db()`
     SELECT ${db().unsafe(REPORT_COLUMNS)}, ${db().unsafe(TOPICS_COLUMN)}
     FROM reports r
     WHERE r.id = ${reportId}::bigint AND r.user_id = ${userId}
+      AND (${historyDays}::int IS NULL OR r.created_at >= now() - make_interval(days => ${historyDays}::int))
   `;
   return (rows[0] as HydratedReport | undefined) ?? null;
 }

@@ -12,7 +12,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text as RNText, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ApiError } from '@panorist/core/api';
+import { router } from 'expo-router';
+
+import { ApiError, needsUpgrade } from '@panorist/core/api';
 import {
   INSIGHT_ACTION_LABEL,
   INSIGHT_KIND_LABEL,
@@ -22,6 +24,7 @@ import {
 } from '@panorist/core/insights';
 import type { InsightTarget, InsightWire } from '@panorist/core/types';
 import { useSession } from '../auth/session.tsx';
+import { useFeatures } from '../lib/features.ts';
 import { Markdown } from '../ui/markdown.tsx';
 import { Button, Notice, Rule, Text } from '../ui/primitives.tsx';
 import { font, radius, space, useTheme } from '../ui/theme.ts';
@@ -40,6 +43,10 @@ export function InsightSheet({
 }) {
   const { color } = useTheme();
   const [current, setCurrent] = useState<SheetRequest | null>(request);
+  const upgrade = () => {
+    onClose();
+    router.push('/premium');
+  };
   useEffect(() => setCurrent(request), [request]);
 
   return (
@@ -70,6 +77,7 @@ export function InsightSheet({
               key={current.text}
               text={current.text}
               reportId={reportId}
+              onUpgrade={upgrade}
               onResolved={(target) =>
                 setCurrent({ type: 'target', target, sourceText: current.text })
               }
@@ -81,6 +89,7 @@ export function InsightSheet({
               target={current.target}
               sourceText={current.sourceText}
               reportId={reportId}
+              onUpgrade={upgrade}
             />
           )}
         </ScrollView>
@@ -93,16 +102,19 @@ type ExplainState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready'; insight: InsightWire }
-  | { status: 'error'; message: string };
+  | { status: 'error'; message: string }
+  | { status: 'upgrade' };
 
 function TargetView({
   target,
   sourceText,
   reportId,
+  onUpgrade,
 }: {
   target: InsightTarget;
   sourceText?: string;
   reportId?: string;
+  onUpgrade: () => void;
 }) {
   const { api } = useSession();
   const [state, setState] = useState<ExplainState>({ status: 'idle' });
@@ -119,6 +131,7 @@ function TargetView({
       });
       setState({ status: 'ready', insight });
     } catch (err) {
+      if (needsUpgrade(err)) return setState({ status: 'upgrade' });
       console.warn('[insight] explain failed', err);
       setState({
         status: 'error',
@@ -155,6 +168,15 @@ function TargetView({
           <Button label="Try again" variant="secondary" onPress={explain} />
         </>
       )}
+      {state.status === 'upgrade' && (
+        <>
+          <Notice tone="info">
+            You’ve used today’s free explanations. Ones you’ve opened are in your library, and you
+            get more tomorrow — or go unlimited with Premium.
+          </Notice>
+          <Button label="See Premium" onPress={onUpgrade} />
+        </>
+      )}
       {state.status === 'ready' && (
         <InsightContent
           insight={state.insight}
@@ -176,6 +198,8 @@ export function InsightContent({
   const { api } = useSession();
   const { color } = useTheme();
   const [busy, setBusy] = useState(false);
+  const { features } = useFeatures();
+  const canStar = insight.id !== null && (features?.limits.libraryStars ?? false);
   const starred = insight.starredAt !== null;
 
   async function toggleStar() {
@@ -201,7 +225,7 @@ export function InsightContent({
             year: 'numeric',
           })}
         </Text>
-        {insight.id !== null && (
+        {canStar && (
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: starred, disabled: busy }}
@@ -244,10 +268,12 @@ function WordPicker({
   text,
   reportId,
   onResolved,
+  onUpgrade,
 }: {
   text: string;
   reportId: string;
   onResolved: (target: InsightTarget) => void;
+  onUpgrade: () => void;
 }) {
   const { api } = useSession();
   const { color } = useTheme();
@@ -276,6 +302,7 @@ function WordPicker({
       if (!(err instanceof ApiError && err.status === 422)) {
         console.warn('[selection] resolve failed', err);
       }
+      if (needsUpgrade(err)) return onUpgrade();
       setError(insightErrorMessage(err instanceof ApiError ? err.status : null));
     } finally {
       setBusy(false);

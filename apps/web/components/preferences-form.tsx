@@ -2,13 +2,17 @@
 
 /** What to follow, and when to deliver it. */
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { CATEGORY_LABELS, CATEGORY_SLUGS, type CategorySlug } from '@panorist/core/categories';
 import { DELIVERY_LABEL } from '@panorist/core/delivery';
 import type { PreferencesPatch, UserWithPreferencesWire } from '@panorist/core/types';
+import { needsUpgrade } from '@panorist/core/api';
 import { api } from '../lib/client/api.ts';
+import { useFeatures } from '../lib/client/features.ts';
 import { Button, Notice, Skeleton } from './ui.tsx';
+import { UpgradePrompt } from './upgrade.tsx';
 
 interface Draft {
   dailyCategories: CategorySlug[];
@@ -32,13 +36,17 @@ function diff(saved: Draft, draft: Draft): PreferencesPatch {
   return patch;
 }
 
-type Status = 'idle' | 'saving' | 'saved' | 'error';
+type Status = 'idle' | 'saving' | 'saved' | 'error' | 'upgrade';
 
 export function PreferencesForm() {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [status, setStatus] = useState<Status>('idle');
+  const { features } = useFeatures();
+  // Until the plan loads, don't cap: the server enforces it on save anyway.
+  const limits = features?.limits ?? null;
+  const premium = features?.plan === 'premium';
 
   useEffect(() => {
     api.getPreferences().then(
@@ -59,6 +67,12 @@ export function PreferencesForm() {
   const patch = diff(saved, draft);
   const dirty = Object.keys(patch).length > 0;
   const paused = draft.dailyCategories.length === 0 && draft.weeklyCategories.length === 0;
+  const maxDaily = limits?.maxDailyCategories ?? null;
+  const maxWeekly = limits?.maxWeeklyCategories ?? null;
+  // Lists saved on Premium are kept after a downgrade; only the first ones are delivered.
+  const overCap =
+    (maxDaily !== null && saved.dailyCategories.length > maxDaily) ||
+    (maxWeekly !== null && saved.weeklyCategories.length > maxWeekly);
 
   function update(next: Partial<Draft>) {
     setDraft((d) => (d ? { ...d, ...next } : d));
@@ -81,7 +95,7 @@ export function PreferencesForm() {
       setStatus('saved');
     } catch (err) {
       console.error('[preferences] save failed', err);
-      setStatus('error');
+      setStatus(needsUpgrade(err) ? 'upgrade' : 'error');
     }
   }
 
@@ -98,6 +112,14 @@ export function PreferencesForm() {
         </p>
       </header>
 
+      {overCap && !premium && maxDaily !== null && maxWeekly !== null && (
+        <UpgradePrompt className="mt-8">
+          You follow more topics than the Free plan includes, so only your first {maxDaily} daily
+          and {maxWeekly} weekly {maxWeekly === 1 ? 'topic is' : 'topics are'} delivered. Remove
+          some, or keep them all with Premium.
+        </UpgradePrompt>
+      )}
+
       <Section
         title="The Daily"
         description="Every morning, the last day’s news."
@@ -106,6 +128,7 @@ export function PreferencesForm() {
         <CategoryPicker
           name="daily"
           selected={draft.dailyCategories}
+          max={premium ? null : maxDaily}
           onToggle={(s) => toggle('dailyCategories', s)}
         />
       </Section>
@@ -118,6 +141,7 @@ export function PreferencesForm() {
         <CategoryPicker
           name="weekly"
           selected={draft.weeklyCategories}
+          max={premium ? null : maxWeekly}
           onToggle={(s) => toggle('weeklyCategories', s)}
         />
       </Section>
@@ -131,11 +155,13 @@ export function PreferencesForm() {
               ? 'Saved. Changes apply from the next delivery.'
               : status === 'error'
                 ? 'Couldn’t save. Try again.'
-                : paused
-                  ? 'No topics selected — deliveries are paused.'
-                  : dirty
-                    ? 'You have unsaved changes.'
-                    : `Next editions at ${DELIVERY_LABEL}.`}
+                : status === 'upgrade'
+                  ? 'That’s more topics than your plan includes.'
+                  : paused
+                    ? 'No topics selected — deliveries are paused.'
+                    : dirty
+                      ? 'You have unsaved changes.'
+                      : `Next editions at ${DELIVERY_LABEL}.`}
           </p>
           <div className="flex gap-2">
             {dirty && (
@@ -180,34 +206,42 @@ function Section({
   );
 }
 
+/** `max`: the plan's cap; unselected topics lock once it's reached. Null = no cap. */
 function CategoryPicker({
   name,
   selected,
+  max,
   onToggle,
 }: {
   name: string;
   selected: readonly CategorySlug[];
+  max: number | null;
   onToggle: (slug: CategorySlug) => void;
 }) {
+  const full = max !== null && selected.length >= max;
   return (
     <fieldset>
       <legend className="sr-only">{name} topics</legend>
       <div className="flex flex-wrap gap-2">
         {CATEGORY_SLUGS.map((slug) => {
           const on = selected.includes(slug);
+          const locked = !on && full;
           return (
             <label
               key={slug}
-              className={`cursor-pointer rounded-full border px-4 py-2 text-[15px] transition select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
+              className={`rounded-full border px-4 py-2 text-[15px] transition select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
                 on
-                  ? 'border-ink bg-ink text-paper'
-                  : 'border-rule bg-surface text-ink-muted hover:border-ink/40 hover:text-ink'
+                  ? 'cursor-pointer border-ink bg-ink text-paper'
+                  : locked
+                    ? 'cursor-not-allowed border-rule bg-surface text-ink-faint'
+                    : 'cursor-pointer border-rule bg-surface text-ink-muted hover:border-ink/40 hover:text-ink'
               }`}
             >
               <input
                 type="checkbox"
                 name={`${name}-${slug}`}
                 checked={on}
+                disabled={locked}
                 onChange={() => onToggle(slug)}
                 className="sr-only"
               />
@@ -217,6 +251,15 @@ function CategoryPicker({
           );
         })}
       </div>
+      {full && (
+        <p className="mt-3 text-sm text-ink-faint">
+          The Free plan includes {max} {max === 1 ? 'topic' : 'topics'} here.{' '}
+          <Link href="/pricing" className="text-ink-muted underline underline-offset-2">
+            Premium
+          </Link>{' '}
+          includes them all.
+        </p>
+      )}
     </fieldset>
   );
 }

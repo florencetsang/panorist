@@ -30,9 +30,23 @@ export async function getUserWithPreferences(userId: string): Promise<UserWithPr
   return (rows[0] as UserWithPreferences | undefined) ?? null;
 }
 
+/**
+ * Grace after a mirrored subscription's expiry before Premium lapses without
+ * a webhook, so a missed or late billing event can't keep it forever.
+ */
+const EXPIRY_GRACE = '3 days';
+
 /** The user's plan, or null when the user doesn't exist. */
 export async function getUserPlan(userId: string): Promise<Plan | null> {
-  const rows = await db()`SELECT plan FROM users WHERE id = ${userId}`;
+  const rows = await db()`
+    SELECT CASE
+             WHEN u.plan = 'premium' AND s.expires_at < now() - ${EXPIRY_GRACE}::interval THEN 'free'
+             ELSE u.plan
+           END AS plan
+    FROM users u
+    LEFT JOIN subscriptions s ON s.user_id = u.id
+    WHERE u.id = ${userId}
+  `;
   const plan = (rows[0] as { plan: unknown } | undefined)?.plan;
   return isPlan(plan) ? plan : null;
 }

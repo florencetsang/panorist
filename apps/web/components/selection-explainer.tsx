@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 import { insightErrorMessage, selectionProblem } from '@panorist/core/insights';
+import { needsUpgrade } from '@panorist/core/api';
 import { ApiError, api } from '../lib/client/api.ts';
 import type { PanelTarget } from './insight-panel.tsx';
 import { Spinner } from './ui.tsx';
@@ -93,7 +94,11 @@ export function SelectionExplainer({
       if (!(err instanceof ApiError && err.status === 422)) {
         console.error('[selection] resolve failed', err);
       }
-      setError(insightErrorMessage(err instanceof ApiError ? err.status : null));
+      setError(
+        needsUpgrade(err)
+          ? 'You’ve used today’s free explanations. Premium makes them unlimited.'
+          : insightErrorMessage(err instanceof ApiError ? err.status : null),
+      );
     } finally {
       setBusy(false);
     }

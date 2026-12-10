@@ -25,8 +25,9 @@ export function AppHeader() {
   const pathname = usePathname();
   // Client-only: the server's clock and locale may differ from the reader's.
   const today = useClientValue(mastheadDate, '');
-  const { has } = useFeatures();
+  const { has, features } = useFeatures();
   const links = LINKS.filter(({ feature }) => !feature || has(feature));
+  const showUpgrade = features?.plan === 'free' && !pathname.startsWith('/pricing');
 
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' || pathname.startsWith('/reports') : pathname.startsWith(href);
@@ -54,6 +55,14 @@ export function AppHeader() {
                 {label}
               </Link>
             ))}
+            {showUpgrade && (
+              <Link
+                href="/pricing"
+                className="hidden rounded-full border border-accent px-3 py-1.5 font-medium text-accent transition hover:bg-accent-soft sm:inline-block"
+              >
+                Premium
+              </Link>
+            )}
           </nav>
           <AccountMenu />
         </div>

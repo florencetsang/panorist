@@ -220,16 +220,28 @@ export async function saveUserInsight(
   return rows[0] as Insight;
 }
 
+/**
+ * SQL condition: `ui` is among the user's newest `libraryMax` entries (the
+ * plan's visible library; older ones are hidden, not deleted). Null = all.
+ */
+function visibleInLibrary(userId: string, libraryMax: number | null) {
+  return db()`(${libraryMax}::int IS NULL OR ui.id >= COALESCE((
+    SELECT id FROM user_insights WHERE user_id = ${userId}
+    ORDER BY id DESC OFFSET ${libraryMax}::int - 1 LIMIT 1
+  ), 0))`;
+}
+
 /** Newest first, a page at a time; `before` is the last id of the previous page. */
 export async function listUserInsights(
   userId: string,
-  options: { starred: boolean; before: string | null },
+  options: { starred: boolean; before: string | null; libraryMax: number | null },
   limit = INSIGHT_PAGE_SIZE,
 ): Promise<Insight[]> {
   const rows = await db()`
     SELECT ${db().unsafe(INSIGHT_COLUMNS)}
     FROM user_insights ui JOIN ai_explanations e ON e.id = ui.explanation_id
     WHERE ui.user_id = ${userId}
+      AND ${visibleInLibrary(userId, options.libraryMax)}
       AND (${!options.starred}::boolean OR ui.starred_at IS NOT NULL)
       AND (${options.before}::bigint IS NULL OR ui.id < ${options.before}::bigint)
     ORDER BY ui.id DESC
@@ -238,11 +250,16 @@ export async function listUserInsights(
   return rows as Insight[];
 }
 
-export async function getUserInsight(userId: string, id: string): Promise<Insight | null> {
+export async function getUserInsight(
+  userId: string,
+  id: string,
+  libraryMax: number | null,
+): Promise<Insight | null> {
   const rows = await db()`
     SELECT ${db().unsafe(INSIGHT_COLUMNS)}
     FROM user_insights ui JOIN ai_explanations e ON e.id = ui.explanation_id
     WHERE ui.id = ${id}::bigint AND ui.user_id = ${userId}
+      AND ${visibleInLibrary(userId, libraryMax)}
   `;
   return (rows[0] as Insight | undefined) ?? null;
 }
@@ -304,4 +321,41 @@ export async function getAiCallsUsed(userId: string, day: string): Promise<numbe
   const rows =
     await db()`SELECT calls FROM ai_usage WHERE user_id = ${userId} AND day = ${day}::date`;
   return (rows[0] as { calls: number } | undefined)?.calls ?? 0;
+}
+
+/**
+ * Count opening one explanation against the user's daily opens. Re-opening
+ * one already counted today is free. False (nothing counted) when the limit
+ * is reached. Concurrent first opens may overshoot by one; that's tolerable.
+ */
+export async function consumeInsightOpen(
+  userId: string,
+  day: string,
+  target: { kind: InsightKind; key: string },
+  limit: number,
+): Promise<boolean> {
+  const rows = await db()`
+    WITH seen AS (
+      SELECT 1 FROM insight_opens
+      WHERE user_id = ${userId} AND day = ${day}::date
+        AND kind = ${target.kind} AND canonical_key = ${target.key}
+    ), ins AS (
+      INSERT INTO insight_opens (user_id, day, kind, canonical_key)
+      SELECT ${userId}, ${day}::date, ${target.kind}, ${target.key}
+      WHERE NOT EXISTS (SELECT 1 FROM seen)
+        AND (SELECT count(*) FROM insight_opens
+             WHERE user_id = ${userId} AND day = ${day}::date) < ${limit}::int
+      ON CONFLICT DO NOTHING
+      RETURNING 1
+    )
+    SELECT EXISTS (SELECT 1 FROM seen) OR EXISTS (SELECT 1 FROM ins) AS ok
+  `;
+  return (rows[0] as { ok: boolean } | undefined)?.ok ?? false;
+}
+
+export async function getInsightOpensUsed(userId: string, day: string): Promise<number> {
+  const rows = await db()`
+    SELECT count(*)::int AS n FROM insight_opens WHERE user_id = ${userId} AND day = ${day}::date
+  `;
+  return (rows[0] as { n: number } | undefined)?.n ?? 0;
 }

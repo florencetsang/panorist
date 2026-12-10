@@ -16,9 +16,12 @@ import {
   insightErrorMessage,
 } from '@panorist/core/insights';
 import type { InsightTarget, InsightWire } from '@panorist/core/types';
+import { needsUpgrade } from '@panorist/core/api';
 import { ApiError, api } from '../lib/client/api.ts';
+import { useFeatures } from '../lib/client/features.ts';
 import { Markdown } from './markdown.tsx';
 import { Button, Notice, Skeleton } from './ui.tsx';
+import { UpgradePrompt } from './upgrade.tsx';
 
 export interface PanelTarget extends InsightTarget {
   sourceText?: string;
@@ -28,7 +31,8 @@ type State =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready'; insight: InsightWire }
-  | { status: 'error'; message: string };
+  | { status: 'error'; message: string }
+  | { status: 'upgrade' };
 
 export function InsightPanel({
   target,
@@ -63,6 +67,7 @@ export function InsightPanel({
       });
       setState({ status: 'ready', insight });
     } catch (err) {
+      if (needsUpgrade(err)) return setState({ status: 'upgrade' });
       console.error('[insight] explain failed', err);
       setState({
         status: 'error',
@@ -124,6 +129,12 @@ export function InsightPanel({
               </Button>
             </div>
           )}
+          {state.status === 'upgrade' && (
+            <UpgradePrompt>
+              You’ve used today’s free explanations. Ones you’ve already opened are in your library,
+              and you get more tomorrow — or go unlimited with Premium.
+            </UpgradePrompt>
+          )}
           {state.status === 'ready' && (
             <InsightBody
               insight={state.insight}
@@ -159,6 +170,8 @@ export function InsightBody({
   insight: InsightWire;
   onChange: (insight: InsightWire) => void;
 }) {
+  const { features } = useFeatures();
+  const canStar = insight.id !== null && (features?.limits.libraryStars ?? false);
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-muted">
@@ -170,7 +183,7 @@ export function InsightBody({
             year: 'numeric',
           })}
         </span>
-        {insight.id !== null && <StarButton insight={insight} onChange={onChange} />}
+        {canStar && <StarButton insight={insight} onChange={onChange} />}
       </div>
       <div className="mt-5 [&_p]:text-[17px]">
         <Markdown source={insight.markdown} />
