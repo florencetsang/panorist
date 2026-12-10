@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, createApi } from '../src/api.ts';
+import { ApiError, createApi, needsUpgrade } from '../src/api.ts';
 
 function fakeFetch(status: number, body: unknown = {}) {
   return vi.fn(
@@ -35,6 +35,24 @@ describe('createApi', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(401);
     expect(onUnauthorized).toHaveBeenCalledOnce();
+  });
+
+  it('carries the entitlement code so apps can show the paywall', async () => {
+    const api = createApi({ fetch: fakeFetch(429, { error: 'x', code: 'quota_reached' }) });
+    const err = await api.getReports().catch((e: unknown) => e);
+    expect((err as ApiError).code).toBe('quota_reached');
+    expect(needsUpgrade(err)).toBe(true);
+
+    const plain = await createApi({
+      fetch: fakeFetch(429, { error: 'x', code: 'ai_limit_reached' }),
+    })
+      .getReports()
+      .catch((e: unknown) => e);
+    expect(needsUpgrade(plain)).toBe(false);
+    const noBody = await createApi({ fetch: fakeFetch(500) })
+      .getReports()
+      .catch((e: unknown) => e);
+    expect((noBody as ApiError).code).toBeNull();
   });
 
   it('encodes ids in paths', async () => {

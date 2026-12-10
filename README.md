@@ -228,6 +228,46 @@ emailed verification code) and Google.
 The mobile app uses the same accounts via the web app (`/api/auth/*` and
 `/mobile/*`); see ARCHITECTURE.md.
 
+### Billing (Premium)
+
+Plans, prices and the payment architecture are described in ARCHITECTURE.md
+("Billing and plans"). Without the variables below the app runs Free-only:
+checkout is hidden and the webhooks refuse requests (500).
+
+1. **Legal first.** Vercel Hobby is non-commercial: move to **Vercel Pro**
+   before charging. Publish Terms and a Privacy policy at `/terms` and
+   `/privacy` (the mobile paywall links to them; both stores require them).
+2. **Stores.** In App Store Connect and Google Play Console create one
+   subscription group with two auto-renewing products (monthly HK$38,
+   yearly HK$328; App Store tiers are the nearest matches) and a 7-day
+   free-trial introductory offer. Fill in banking and tax details.
+3. **RevenueCat.** Create a project with the iOS, Android and **Stripe**
+   apps. Add an entitlement `premium` (or set `REVENUECAT_ENTITLEMENT`)
+   attached to all products, and a `default` offering with *Monthly* and
+   *Annual* packages.
+   - Secret API key (v1) → `REVENUECAT_SECRET_KEY`.
+   - Stripe app public key → `REVENUECAT_STRIPE_PUBLIC_KEY`; connect your
+     Stripe account in RevenueCat so it tracks renewals and cancellations.
+   - Integrations → Webhooks: URL `https://<prod>/api/webhooks/revenuecat`,
+     Authorization header value = `REVENUECAT_WEBHOOK_AUTH`
+     (`openssl rand -hex 32`).
+   - The per-platform public SDK keys go in the mobile app's
+     `EXPO_PUBLIC_RC_IOS_KEY` / `EXPO_PUBLIC_RC_ANDROID_KEY`.
+4. **Stripe.** Create the Premium product with two recurring HKD prices →
+   `STRIPE_PRICE_MONTHLY` / `STRIPE_PRICE_YEARLY`; secret key →
+   `STRIPE_SECRET_KEY`. Turn on the Customer Portal (cancel, update payment
+   method, invoices). Add a webhook endpoint
+   `https://<prod>/api/webhooks/stripe` for `checkout.session.completed` →
+   `STRIPE_WEBHOOK_SECRET`.
+5. Apply migration `0006_billing.sql`, set the variables in Vercel and
+   redeploy.
+6. **Mobile purchases need a development build** (`eas build --profile
+   development`); Expo Go only runs RevenueCat's preview mode. Test with
+   sandbox accounts (App Store) and license testers (Google Play), and
+   Stripe test mode on the web.
+
+To comp someone, grant a RevenueCat promotional entitlement.
+
 ### Deploying to Vercel
 
 The Next.js app lives in `apps/web`: set the Vercel project's **Root
@@ -240,7 +280,8 @@ Directory** to `apps/web` (Vercel installs the workspace from the repo root).
 apps/web/
   app/
     (auth)/             sign-in, sign-up (editorial cover + form)
-    (app)/              signed-in pages: briefings (/), reports/[id] reader, preferences
+    (app)/              signed-in pages: briefings (/), reports/[id] reader, preferences,
+                        library, pricing, billing/return
     mobile/             sign-in (Google, for the app) and handoff (session → app)
     api/auth/[...path]  Neon Auth proxy (Better Auth endpoints)
     api/cron/           GET — Vercel Cron entry point; fans out to /api/generate
@@ -248,6 +289,8 @@ apps/web/
     api/preferences/    GET / PATCH the signed-in user's preferences
     api/push/subscribe/ GET VAPID public key · POST a push subscription
     api/reports/        GET reports (?hydrate=1) · PATCH read state · [id] GET one, rendered
+    api/billing/        POST checkout · portal · sync (Premium purchases)
+    api/webhooks/       POST revenuecat · stripe
   proxy.ts              redirects signed-out visitors to /sign-in; completes OAuth
   components/           UI (design-system primitives, header, briefings, reader, …)
   lib/
@@ -260,6 +303,7 @@ apps/web/
       llm/              LlmProvider interface, Gemini implementation, retrying transport
       reports/          report periods, prompts, generation, "due now" orchestration
       cron/             dispatch to workers, tick logger, cron_runs tracing
+      billing/          RevenueCat + Stripe clients, subscription sync, checkout
       push.ts           web-push sender
   db/migrations/        numbered schema migrations · db/seed.sql
   scripts/              migrate.ts, smoke.ts, llm-live.ts
@@ -268,10 +312,12 @@ apps/web/
 apps/mobile/
   app/                  expo-router routes: (auth) sign-in/up, (app) tabs + reports/[id]
   src/auth/             native Neon Auth client (SecureStore session, JWT) and session context
-  src/screens/          briefings, reader, preferences, account, auth
+  src/lib/purchases.ts  RevenueCat in-app purchases (needs an EAS dev build)
+  src/screens/          briefings, reader, library, preferences, account, paywall, auth
   src/ui/               theme (from core tokens), primitives, native markdown renderer
 packages/core/src/      types, api (typed client), validation, categories, markdown,
-                        format, timezones, design (palette, type scale)
+                        format, timezones, design (palette, type scale),
+                        features (plans, limits, prices), billing (display helpers)
 ```
 
 ## Known limitations

@@ -37,6 +37,10 @@ export function DeleteAccount() {
       <p className="mt-1 text-ink-muted">
         Permanently delete your account, preferences and every briefing. This can’t be undone.
       </p>
+      <p className="mt-2 text-sm text-ink-faint">
+        A web subscription is cancelled for you. If you subscribed in the iPhone or Android app,
+        cancel it in the App Store or Google Play too.
+      </p>
 
       {status === 'idle' ? (
         <Button variant="secondary" className="mt-5" onClick={() => setStatus('confirming')}>

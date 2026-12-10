@@ -13,6 +13,7 @@ import {
 import { createApi, type Api } from '@panorist/core/api';
 import { deviceTimeZone } from '@panorist/core/timezones';
 import { API_URL } from '../lib/config.ts';
+import { forget as forgetPurchases } from '../lib/purchases.ts';
 import {
   AuthError,
   getJwt,
@@ -102,6 +103,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession: adopt,
       signOut: async () => {
         await endSession(sessionRef.current);
+        await forgetPurchases();
         adopt(null);
       },
       deleteAccount: async () => {
@@ -109,6 +111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // The server session went with the account: only clear the local one.
         await endSession(null);
         invalidateJwt();
+        await forgetPurchases();
         adopt(null);
       },
     }),

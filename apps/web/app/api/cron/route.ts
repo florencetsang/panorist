@@ -5,6 +5,7 @@
  * Finds users due this hour and fans out to /api/generate. Every invocation,
  * including rejected ones, leaves a cron_runs row (the Hobby plan has no
  * runtime logs); with CRON_DB_LOGS on, the tick's log lines are stored too.
+ * Before dispatching it re-checks lapsed subscriptions (missed billing webhooks).
  */
 
 import {
@@ -12,6 +13,7 @@ import {
   checkCronSecret,
   secretCheckResponse,
 } from '../../../lib/server/cron-secret.ts';
+import { reconcileSubscriptions } from '../../../lib/server/billing/service.ts';
 import { dispatchReportJobs } from '../../../lib/server/cron/dispatch.ts';
 import { createTickLogger } from '../../../lib/server/cron/tick-logger.ts';
 import { finishTrace, startTrace } from '../../../lib/server/cron/trace.ts';
@@ -46,6 +48,8 @@ export async function GET(request: Request): Promise<Response> {
   const runId = await startTrace(true, null);
 
   try {
+    // First, so plans that lapsed without a webhook apply to today's reports.
+    await reconcile(logger);
     const tick = new Date(startedAt);
     const dueUsers = await getUsersDueForReport(tick);
     logger.log(`[cron] ${dueUsers.length} user(s) due at ${tick.toISOString()}`);
@@ -78,5 +82,15 @@ export async function GET(request: Request): Promise<Response> {
     logger.error('[cron] failed', err);
     await finishTrace(runId, `internal error: ${errorMessage(err)}`, logger.text());
     return jsonError(500, 'internal error');
+  }
+}
+
+/** Best-effort: a billing outage must not fail the report run. */
+async function reconcile(logger: ReturnType<typeof createTickLogger>): Promise<void> {
+  try {
+    const refreshed = await reconcileSubscriptions();
+    if (refreshed > 0) logger.log(`[cron] reconciled ${refreshed} subscription(s)`);
+  } catch (err) {
+    logger.error('[cron] subscription reconcile failed', err);
   }
 }

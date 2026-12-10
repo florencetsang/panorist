@@ -61,6 +61,18 @@ describe('dueFrequencies', () => {
     const la = user({ timezone: 'America/Los_Angeles' });
     expect(dueFrequencies(la, HK_MONDAY_7AM).map((d) => d.frequency)).toEqual(['daily', 'weekly']);
   });
+
+  it("generates only the plan's first categories of an over-cap saved list", () => {
+    const downgraded = user({
+      dailyCategories: ['world', 'asia_pacific', 'hong_kong', 'economics'],
+      weeklyCategories: ['sport', 'technology'],
+    });
+    const caps = { maxDailyCategories: 3, maxWeeklyCategories: 1 };
+    expect(dueFrequencies(downgraded, HK_MONDAY_7AM, caps)).toEqual([
+      { frequency: 'daily', categories: ['world', 'asia_pacific', 'hong_kong'] },
+      { frequency: 'weekly', categories: ['sport'] },
+    ]);
+  });
 });
 
 describe('generateDueReports', () => {
@@ -70,14 +82,14 @@ describe('generateDueReports', () => {
       .mockResolvedValueOnce({ id: '2', created: false });
     vi.mocked(sendPush).mockResolvedValue('sent');
 
-    const result = await generateDueReports(user(), HK_MONDAY_7AM, deps());
+    const result = await generateDueReports(user(), HK_MONDAY_7AM, undefined, deps());
     expect(result).toEqual({ status: 'generated', dailyReportId: '1', weeklyReportId: '2' });
     expect(sendPush).toHaveBeenCalledTimes(1); // the weekly report already existed
     expect(vi.mocked(sendPush).mock.calls[0][1].url).toBe('/reports/1');
   });
 
   it('reports no-content when every category fails', async () => {
-    expect(await generateDueReports(user(), HK_TUESDAY_7AM, deps(true))).toEqual({
+    expect(await generateDueReports(user(), HK_TUESDAY_7AM, undefined, deps(true))).toEqual({
       status: 'no-content',
     });
     expect(saveReport).not.toHaveBeenCalled();
@@ -86,7 +98,7 @@ describe('generateDueReports', () => {
   it('clears an expired push subscription', async () => {
     vi.mocked(saveReport).mockResolvedValue({ id: '1', created: true });
     vi.mocked(sendPush).mockResolvedValue('expired');
-    await generateDueReports(user(), HK_TUESDAY_7AM, deps());
+    await generateDueReports(user(), HK_TUESDAY_7AM, undefined, deps());
     expect(savePushSubscription).toHaveBeenCalledWith('u1', null);
   });
 });
