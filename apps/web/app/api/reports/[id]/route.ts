@@ -1,7 +1,7 @@
 /**
  * GET /api/reports/:id — one of the caller's reports with its topics
  * resolved to markdown, plus the AI highlights the caller is entitled to.
- * Another user's id is a 404.
+ * Another user's id, or one outside the plan's history window, is a 404.
  */
 
 import { requireUser } from '../../../../lib/server/auth/require-user.ts';
@@ -27,12 +27,11 @@ export async function GET(
   if (!isReportId(id)) return jsonError(404, 'report not found');
 
   try {
-    const [report, entitlements] = await Promise.all([
-      getHydratedReportForUser(user.id, id),
-      getEntitlements(user.id),
-    ]);
+    const entitlements = await getEntitlements(user.id);
+    if (!entitlements) return jsonError(404, 'user not found');
+    const report = await getHydratedReportForUser(user.id, id, entitlements.limits.historyDays);
     if (!report) return jsonError(404, 'report not found');
-    const kinds = entitledKinds(entitlements?.features ?? []);
+    const kinds = entitledKinds(entitlements.features);
     return Response.json(filterTopicAnnotations(report, kinds));
   } catch (err) {
     console.error('[api/reports/:id] GET failed', err);

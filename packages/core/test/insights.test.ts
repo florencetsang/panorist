@@ -97,7 +97,7 @@ describe('parseInsightRequest', () => {
 describe('resolveFeatures', () => {
   it('drops globally disabled features from the plan', () => {
     expect(
-      resolveFeatures('free', {
+      resolveFeatures('premium', {
         event_insights: true,
         term_insights: false,
         free_select: true,

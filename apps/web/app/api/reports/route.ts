@@ -1,6 +1,6 @@
 /**
- * GET   /api/reports[?hydrate=1] — the caller's recent reports, newest
- *       first. With hydrate=1 each report also carries `topics`: its cache
+ * GET   /api/reports[?hydrate=1] — the caller's recent reports within their
+ *       plan's history window, newest first. With hydrate=1 each report also carries `topics`: its cache
  *       pointers resolved into renderable {category, markdown, annotations}
  *       sections (annotations limited to the caller's entitled highlight kinds).
  * PATCH /api/reports  body {reportId, read} — mark one of the caller's
@@ -31,12 +31,12 @@ export async function GET(request: Request): Promise<Response> {
 
   try {
     const hydrate = new URL(request.url).searchParams.get('hydrate') === '1';
-    if (!hydrate) return Response.json(await getReportsForUser(user.id));
-    const [reports, entitlements] = await Promise.all([
-      getHydratedReportsForUser(user.id),
-      getEntitlements(user.id),
-    ]);
-    const kinds = entitledKinds(entitlements?.features ?? []);
+    const entitlements = await getEntitlements(user.id);
+    if (!entitlements) return jsonError(404, 'user not found');
+    const { historyDays } = entitlements.limits;
+    if (!hydrate) return Response.json(await getReportsForUser(user.id, historyDays));
+    const reports = await getHydratedReportsForUser(user.id, historyDays);
+    const kinds = entitledKinds(entitlements.features);
     return Response.json(reports.map((report) => filterTopicAnnotations(report, kinds)));
   } catch (err) {
     console.error('[api/reports] GET failed', err);

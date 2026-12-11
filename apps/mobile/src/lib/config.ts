@@ -3,3 +3,9 @@ export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:300
   /\/$/,
   '',
 );
+
+/** RevenueCat public SDK keys (per platform). Unset = in-app purchases off. */
+export const REVENUECAT_KEYS = {
+  ios: process.env.EXPO_PUBLIC_RC_IOS_KEY ?? '',
+  android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY ?? '',
+};

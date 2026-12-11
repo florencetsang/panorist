@@ -8,6 +8,7 @@
  * header (mobile, via `getAuthHeaders`).
  */
 
+import type { BillingInterval, EntitlementErrorCode } from './features.ts';
 import type {
   FeaturesWire,
   HydratedReportWire,
@@ -25,9 +26,30 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's machine-readable reason, e.g. `upgrade_required` or `quota_reached`. */
+    readonly code: EntitlementErrorCode | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
+  }
+}
+
+/** True when an error means "this needs Premium" — show the paywall. */
+export function needsUpgrade(err: unknown): boolean {
+  return (
+    err instanceof ApiError && (err.code === 'upgrade_required' || err.code === 'quota_reached')
+  );
+}
+
+async function errorCode(res: Response): Promise<EntitlementErrorCode | null> {
+  try {
+    const body: unknown = await res.json();
+    const code = (body as { code?: unknown } | null)?.code;
+    return code === 'upgrade_required' || code === 'quota_reached' || code === 'ai_limit_reached'
+      ? code
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -75,7 +97,11 @@ export function createApi(options: ApiOptions = {}) {
     });
     if (res.status === 401) options.onUnauthorized?.();
     if (!res.ok) {
-      throw new ApiError(res.status, `${method} ${path.split('?')[0]} answered ${res.status}`);
+      throw new ApiError(
+        res.status,
+        `${method} ${path.split('?')[0]} answered ${res.status}`,
+        await errorCode(res),
+      );
     }
     return { status: res.status, data: (res.status === 204 ? undefined : await res.json()) as T };
   }
@@ -104,8 +130,26 @@ export function createApi(options: ApiOptions = {}) {
     /** Permanently delete the signed-in account; the caller then drops its session. */
     deleteAccount: () => request<void>('DELETE', '/api/account'),
 
-    /** The caller's plan, enabled AI features and today's AI allowance. */
+    /** The caller's plan, enabled AI features, today's allowances and subscription. */
     getFeatures: () => request<FeaturesWire>('GET', '/api/features'),
+
+    /** Web only: a Stripe Checkout URL for Premium. Throws ApiError 409 if already Premium. */
+    startCheckout: (interval: BillingInterval) =>
+      request<{ url: string }>('POST', '/api/billing/checkout', { interval }),
+
+    /** Web only: the Stripe Customer Portal URL (cancel, change card, invoices). */
+    openBillingPortal: () => request<{ url: string }>('POST', '/api/billing/portal'),
+
+    /**
+     * Refresh the subscription from the billing provider right after a
+     * purchase (webhooks may lag). `stripeSessionId` links a web checkout.
+     */
+    syncBilling: (stripeSessionId?: string) =>
+      request<FeaturesWire>(
+        'POST',
+        '/api/billing/sync',
+        stripeSessionId ? { stripeSessionId } : {},
+      ),
 
     /**
      * Classify a selection from one of the reader's briefings as an event or

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { INSIGHT_KIND_LABEL, INSIGHT_PAGE_SIZE } from '@panorist/core/insights';
 import type { InsightWire } from '@panorist/core/types';
 import { ApiError, api } from '../lib/client/api.ts';
+import { useFeatures } from '../lib/client/features.ts';
 import { InsightBody } from './insight-panel.tsx';
 import { Button, Notice, Skeleton } from './ui.tsx';
 
@@ -28,6 +29,9 @@ export function Library() {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [loadingMore, setLoadingMore] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const { features } = useFeatures();
+  const canStar = features?.limits.libraryStars ?? false;
+  const libraryMax = features?.limits.libraryMax ?? null;
 
   const load = useCallback(async (which: Filter, before?: string) => {
     const page = await api.listInsights({
@@ -105,32 +109,44 @@ export function Library() {
         <p className="eyebrow text-accent">Your library</p>
         <h1 className="mt-3 font-serif text-4xl font-medium tracking-tight">Saved explanations</h1>
         <p className="mt-3 text-ink-muted">
-          Everything you’ve asked about, ready to revisit. Star the ones you want to keep handy.
+          Everything you’ve asked about, ready to revisit.
+          {canStar && ' Star the ones you want to keep handy.'}
         </p>
+        {libraryMax !== null && (
+          <p className="mt-3 text-sm text-ink-faint">
+            The Free plan shows your latest {libraryMax}.{' '}
+            <Link href="/pricing" className="text-ink-muted underline underline-offset-2">
+              Premium
+            </Link>{' '}
+            keeps everything, with stars.
+          </p>
+        )}
       </header>
 
-      <div role="tablist" aria-label="Filter" className="mt-6 flex gap-2 text-sm">
-        {(['all', 'starred'] as const).map((value) => (
-          <button
-            key={value}
-            role="tab"
-            type="button"
-            aria-selected={filter === value}
-            onClick={() => {
-              if (value === filter) return;
-              setFilter(value);
-              setState({ status: 'loading' });
-            }}
-            className={`rounded-full px-3.5 py-1.5 transition ${
-              filter === value
-                ? 'bg-ink font-medium text-paper'
-                : 'border border-rule text-ink-muted hover:text-ink'
-            }`}
-          >
-            {value === 'all' ? 'All' : 'Starred'}
-          </button>
-        ))}
-      </div>
+      {canStar && (
+        <div role="tablist" aria-label="Filter" className="mt-6 flex gap-2 text-sm">
+          {(['all', 'starred'] as const).map((value) => (
+            <button
+              key={value}
+              role="tab"
+              type="button"
+              aria-selected={filter === value}
+              onClick={() => {
+                if (value === filter) return;
+                setFilter(value);
+                setState({ status: 'loading' });
+              }}
+              className={`rounded-full px-3.5 py-1.5 transition ${
+                filter === value
+                  ? 'bg-ink font-medium text-paper'
+                  : 'border border-rule text-ink-muted hover:text-ink'
+              }`}
+            >
+              {value === 'all' ? 'All' : 'Starred'}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-6">
         {state.status === 'loading' && (

@@ -6,7 +6,13 @@
 
 import 'server-only';
 
-import { PLAN_LIMITS, resolveFeatures, type FeatureKey, type Plan } from '@panorist/core/features';
+import {
+  PLAN_LIMITS,
+  resolveFeatures,
+  type FeatureKey,
+  type Plan,
+  type PlanLimits,
+} from '@panorist/core/features';
 import type { InsightKind, TopicContent } from '@panorist/core/types';
 import { isAnnotation } from '@panorist/core/insights';
 import { getUserPlan } from './db/users.ts';
@@ -17,6 +23,7 @@ export interface Entitlements {
   plan: Plan;
   features: FeatureKey[];
   dailyAiCalls: number;
+  limits: PlanLimits;
 }
 
 export function entitlementsFor(plan: Plan): Entitlements {
@@ -24,6 +31,7 @@ export function entitlementsFor(plan: Plan): Entitlements {
     plan,
     features: resolveFeatures(plan, env.featureSwitches()),
     dailyAiCalls: PLAN_LIMITS[plan].dailyAiCalls,
+    limits: PLAN_LIMITS[plan],
   };
 }
 
@@ -68,9 +76,14 @@ export function highlightDetectionEnabled(): boolean {
 }
 
 export function featureUnavailable(): Response {
-  return jsonError(403, 'this feature is not available on your plan');
+  return jsonError(403, 'this feature is not available on your plan', 'upgrade_required');
+}
+
+/** The plan's daily explanation opens are used up (Premium lifts it). */
+export function insightOpensReached(): Response {
+  return jsonError(429, 'daily explanation limit reached', 'quota_reached');
 }
 
 export function aiLimitReached(): Response {
-  return jsonError(429, 'daily AI limit reached — try again tomorrow');
+  return jsonError(429, 'daily AI limit reached — try again tomorrow', 'ai_limit_reached');
 }

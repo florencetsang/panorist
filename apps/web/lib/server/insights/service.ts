@@ -14,6 +14,7 @@ import {
   dbAliasStore,
   dbAnnotationStore,
   canonicalDisplayName,
+  consumeInsightOpen,
   dbExplanationStore,
   getReportAnnotations,
   saveUserInsight,
@@ -77,6 +78,8 @@ export type ExplainForUserResult =
   | { status: 'ready'; insight: Insight }
   | { status: 'pending' }
   | { status: 'quota-exceeded' }
+  /** The plan's daily explanation opens are used up. */
+  | { status: 'opens-exceeded' }
   /** Not a highlight or resolved selection the server produced. */
   | { status: 'unknown-target' };
 
@@ -95,7 +98,11 @@ function asUnsavedInsight(explanation: ReadyExplanation, request: InsightRequest
   };
 }
 
-/** Get or generate the explanation, and save it to the library when that feature is on. */
+/**
+ * Get or generate the explanation, and save it to the library when that
+ * feature is on. Plans with a daily opens limit spend one open per distinct
+ * target per day, cached or not.
+ */
 export async function explainForUser(
   userId: string,
   entitlements: Entitlements,
@@ -105,6 +112,10 @@ export async function explainForUser(
   const displayName = await canonicalDisplayName(request.kind, request.key);
   if (displayName === null) return { status: 'unknown-target' };
   const target = { kind: request.kind, key: request.key, displayName };
+  const opensLimit = entitlements.limits.dailyInsightOpens;
+  if (opensLimit !== null && !(await consumeInsightOpen(userId, aiDay(now), target, opensLimit))) {
+    return { status: 'opens-exceeded' };
+  }
   const result = await getOrCreateExplanation(target, {
     llm: getLlmProvider(),
     store: dbExplanationStore,
@@ -132,7 +143,11 @@ export async function resolveForUser(
   input: { text: string; reportId: string },
   now: Date,
 ): Promise<ResolveResult | null> {
-  const report = await getHydratedReportForUser(userId, input.reportId);
+  const report = await getHydratedReportForUser(
+    userId,
+    input.reportId,
+    entitlements.limits.historyDays,
+  );
   if (!report) return null;
   const paragraphs = report.topics.flatMap((topic) => markdownParagraphs(topic.markdown));
   return resolveSelection(input.text, paragraphs, {

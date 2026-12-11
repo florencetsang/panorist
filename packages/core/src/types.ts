@@ -4,7 +4,7 @@
  */
 
 import type { CategorySlug } from './categories.ts';
-import type { FeatureKey, Plan } from './features.ts';
+import type { FeatureKey, Plan, PlanLimits } from './features.ts';
 
 export type Frequency = 'daily' | 'weekly';
 
@@ -129,7 +129,37 @@ export interface FeaturesWire {
   features: FeatureKey[];
   /** Uncached AI calls allowed and used today (Hong Kong day). */
   dailyAiCalls: { limit: number; used: number };
+  /** Distinct explanations opened today; limit null = unlimited. */
+  insightOpens: { limit: number | null; used: number };
+  limits: PlanLimits;
+  /** The id purchases are attributed to (RevenueCat app user id). */
+  appUserId: string;
+  /** Null when the user never had Premium. */
+  subscription: SubscriptionWire | null;
+  billing: {
+    /** Web checkout (Stripe) is configured. */
+    webCheckout: boolean;
+    /** No earlier Premium on any store, so the web trial applies. */
+    trialEligible: boolean;
+  };
 }
+
+/** Premium is in effect for every status except `expired`. */
+export type SubscriptionStatus = 'trialing' | 'active' | 'grace' | 'canceled' | 'expired';
+
+export interface Subscription {
+  status: SubscriptionStatus;
+  /** Where it was bought: `app_store`, `play_store`, `stripe`, `promotional`, … */
+  store: string | null;
+  productId: string | null;
+  /** End of the paid (or trial/grace) period; null = no expiry. */
+  expiresAt: Date | null;
+  willRenew: boolean;
+  /** Store's manage-subscription page, when RevenueCat knows one. */
+  managementUrl: string | null;
+}
+
+export type SubscriptionWire = Omit<Subscription, 'expiresAt'> & { expiresAt: string | null };
 
 /** A generated report, ready to store. */
 export interface ReportDraft {

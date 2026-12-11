@@ -2,14 +2,16 @@
 
 import 'server-only';
 
+import type { EntitlementErrorCode } from '@panorist/core/features';
 import { isPlainObject } from '@panorist/core/validation';
 
 /**
  * Uniform JSON error response. Messages must be static strings — never raw
- * error objects — so provider URLs, keys or secrets can't leak.
+ * error objects — so provider URLs, keys or secrets can't leak. `code` is a
+ * machine-readable reason the apps act on (e.g. show the paywall).
  */
-export function jsonError(status: number, error: string): Response {
-  return Response.json({ error }, { status });
+export function jsonError(status: number, error: string, code?: EntitlementErrorCode): Response {
+  return Response.json(code ? { error, code } : { error }, { status });
 }
 
 /** Parse a JSON object body; null for invalid JSON or a non-object. */

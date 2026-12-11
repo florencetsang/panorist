@@ -4,9 +4,14 @@ import { useState } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { router } from 'expo-router';
+
+import { storeLabel, subscriptionSummary } from '@panorist/core/billing';
 import { initials } from '@panorist/core/format';
 import { useSession } from '../auth/session.tsx';
 import { API_URL } from '../lib/config.ts';
+import { useFeatures } from '../lib/features.ts';
+import { manageSubscriptions } from '../lib/purchases.ts';
 import { Button, Rule, Text } from '../ui/primitives.tsx';
 import { font, space, useTheme } from '../ui/theme.ts';
 
@@ -15,7 +20,11 @@ export function AccountScreen() {
   const { color } = useTheme();
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const { features } = useFeatures();
   const user = session?.user;
+  const sub = features?.subscription ?? null;
+  const premium = features?.plan === 'premium';
+  const store = sub?.store ?? null;
   const display = user?.name || user?.email || '';
 
   function confirmSignOut() {
@@ -32,10 +41,22 @@ export function AccountScreen() {
     ]);
   }
 
+  function managePlan() {
+    if (!premium) return router.push('/premium');
+    if (store === 'app_store' || store === 'play_store') return void manageSubscriptions();
+    if (sub?.managementUrl) return void WebBrowser.openBrowserAsync(sub.managementUrl);
+    // Web (Stripe) subscriptions are managed in the web app's preferences.
+    if (store === 'stripe')
+      return void WebBrowser.openBrowserAsync(`${API_URL}/preferences#billing`);
+  }
+
   function confirmDelete() {
     Alert.alert(
       'Delete your account?',
-      'Your account, preferences and every briefing will be permanently deleted. This can’t be undone.',
+      'Your account, preferences and every briefing will be permanently deleted. This can’t be undone.' +
+        (premium && store !== 'stripe'
+          ? '\n\nAn App Store or Google Play subscription isn’t cancelled by this — cancel it in your store account too.'
+          : ''),
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -88,6 +109,26 @@ export function AccountScreen() {
 
         <View>
           <Rule strong />
+          {features && (
+            <>
+              <Row
+                label={premium ? 'Premium' : 'Free plan'}
+                value={premium ? (store === 'promotional' ? '' : 'Manage ↗') : 'Upgrade'}
+                onPress={premium && store === 'promotional' ? undefined : managePlan}
+              />
+              {sub && (
+                <Text
+                  variant="small"
+                  tone="muted"
+                  style={{ marginTop: -space(2), marginBottom: space(3) }}
+                >
+                  {subscriptionSummary(sub)}
+                  {premium && storeLabel(store) ? ` · via ${storeLabel(store)}` : ''}
+                </Text>
+              )}
+              <Rule />
+            </>
+          )}
           <Row label="Appearance" value="Follows your device" />
           <Rule />
           <Row

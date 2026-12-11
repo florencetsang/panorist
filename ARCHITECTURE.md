@@ -221,7 +221,8 @@ reader asking about the same thing shares one LLM call:
 **Entitlements and toggles.** `packages/core/src/features.ts` defines the
 features (`event_insights`, `term_insights`, `free_select`,
 `insight_library`) and what each plan gets (`users.plan`: `free` |
-`premium`; both get everything today). Effective features =
+`premium`; free select is Premium-only), plus each plan's limits
+(`PLAN_LIMITS`, see [Billing](#billing-and-plans)). Effective features =
 plan features ∩ global env switches (`FEATURE_*`). `GET /api/features` tells
 clients what to show; every insight route re-checks on the server, and the
 report routes strip annotations of disabled kinds. With everything off the
@@ -229,17 +230,84 @@ app behaves exactly as before, and with both highlight features off no
 detection runs during generation.
 
 **Cost controls.** Only uncached calls count against the per-user daily
-allowance (`PLAN_LIMITS`, `ai_usage`); cache hits and library reads are
-free. `AI_GLOBAL_DAILY_LIMIT` is an optional all-users cap. Term explainers
+allowance (`PLAN_LIMITS.dailyAiCalls`, `ai_usage`); cache hits and library
+reads are free. Separately, the Free plan may *open* a few distinct
+explanations a day (`dailyInsightOpens`, `insight_opens`), cached or not;
+re-opening the same one that day is free. `AI_GLOBAL_DAILY_LIMIT` is an optional all-users cap. Term explainers
 can be pre-generated after detection with `AI_TERM_PREFETCH=1`.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/features` | Plan, enabled features, today's allowance |
-| `POST /api/insights` | Explanation for `{kind, key, displayName, reportId?, sourceText?}` → 200, 202 (pending), 403, 404 (unknown target), 429 |
+| `GET /api/features` | Plan, features, limits, today's allowance and opens, subscription, billing flags |
+| `POST /api/insights` | Explanation for `{kind, key, displayName, reportId?, sourceText?}` → 200, 202 (pending), 403, 404 (unknown target), 429 (`quota_reached` = daily opens, `ai_limit_reached`) |
 | `POST /api/insights/resolve` | Classify a selection `{text, reportId}` from that briefing → target; 400 if not in it, 404 no such report, 422 nothing to explain |
 | `GET /api/insights?starred=1&before=<id>` | Library page |
 | `GET/PATCH/DELETE /api/insights/[id]` | One saved entry; PATCH `{starred}` |
+
+## Billing and plans
+
+Two tiers, defined in `packages/core/src/features.ts`:
+
+| | Free | Premium (HK$38/month, HK$328/year, 7-day trial) |
+| --- | --- | --- |
+| Daily / weekly topics | 3 / 1 | All 8 / all 8 |
+| Event and term explanations | 5 distinct a day | Unlimited (fair-use cap on uncached AI calls) |
+| Free select | — | ✓ |
+| Briefing history | Last 14 days | All |
+| Library | Newest 20, no stars | All, with stars |
+
+**Enforcement is server-side.** Clients only hide what `GET /api/features`
+says is off. Errors carry a `code` (`upgrade_required`, `quota_reached`,
+`ai_limit_reached`); `needsUpgrade(err)` in `@panorist/core/api` tells apps
+when to show the paywall.
+
+- Preferences: a PATCH whose category list exceeds the cap → 403. Lists
+  saved on Premium survive a downgrade; generation uses only the first
+  N of each (`dueFrequencies` caps).
+- History and library limits *hide* rows (never delete), so upgrading
+  restores them.
+
+**Payments: RevenueCat is the source of truth** for every store:
+
+```
+iOS / Android app ── react-native-purchases ──► App Store / Google Play ──┐
+Web ── /api/billing/checkout ──► Stripe Checkout ── /v1/receipts ─────────┤
+                                                                          ▼
+                     RevenueCat (entitlement `premium`, app user id = users.id)
+                                                                          │ webhook
+                                                                          ▼
+        /api/webhooks/revenuecat ──► GET /v1/subscribers/:id ──► subscriptions + users.plan
+```
+
+- Purchases are attributed to the Panorist user id (`FeaturesWire.appUserId`;
+  mobile calls `Purchases.logIn` with it). Webhooks are treated as a
+  *signal*: the handler re-fetches the subscriber from RevenueCat and
+  stores the result (`saveSubscription`), so ordering and replays don't
+  matter. `billing_events` records each event id.
+- Web: `POST /api/billing/checkout` creates a Stripe Checkout session
+  (customer per user, trial only if the user never had a subscription).
+  The Stripe `checkout.session.completed` webhook and the success page
+  (`/billing/return` → `POST /api/billing/sync`) both forward the
+  subscription to RevenueCat's Stripe receipts endpoint. RevenueCat's
+  Stripe integration then tracks renewals and cancellations.
+- `users.plan` is a cache of the entitlement, written only by
+  `saveSubscription`. `getUserPlan` also falls back to Free if a Premium
+  row's expiry is more than 3 days past, in case a webhook was missed; the
+  daily cron re-syncs expired and stale rows (`reconcileSubscriptions`).
+- Comps: grant a RevenueCat promotional entitlement (it flows through like
+  any purchase). A manual `UPDATE users SET plan='premium'` also works for
+  users without a `subscriptions` row.
+- Deleting an account deletes the Stripe customer (cancelling web
+  subscriptions). Store subscriptions can only be cancelled by the user;
+  both apps say so.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/billing/checkout` | `{interval: monthly\|yearly}` → `{url}` (Stripe Checkout); 409 if already Premium, 503 if unconfigured |
+| `POST /api/billing/portal` | `{url}` of the Stripe Customer Portal |
+| `POST /api/billing/sync` | `{stripeSessionId?}`: link a checkout and/or refresh from RevenueCat → `FeaturesWire` |
+| `POST /api/webhooks/revenuecat` | RevenueCat webhook (Authorization header = `REVENUECAT_WEBHOOK_AUTH`) |
+| `POST /api/webhooks/stripe` | Stripe webhook (signature-verified), `checkout.session.completed` only |
 
 ## Cron fan-out
 
@@ -290,6 +358,9 @@ See `db/migrations/0001_baseline.sql` and later migrations.
   kind/key/bucket/version), `user_insights` (a user's library, starred via
   `starred_at`; cascades with the user), `ai_usage` (daily call counts) and
   `users.plan`.
+- **Billing** (`0006`): `subscriptions` (one row per user mirroring
+  RevenueCat), `billing_events` (webhook ids, for audit and dedupe),
+  `insight_opens` (Free daily opens) and `users.stripe_customer_id`.
 - Category slugs are enforced by CHECK constraints and must match
   `CATEGORY_SLUGS` (`packages/core/src/categories.ts`). A unit test keeps the two in
   sync, so adding a category means a migration **and** a code change.
@@ -301,7 +372,7 @@ See `db/migrations/0001_baseline.sql` and later migrations.
 
 | Kind | Where | Covers |
 | --- | --- | --- |
-| Unit (Vitest) | `test/`, `packages/core/test/` | Validation, periods and time zones, prompts, Gemini parsing, retries, report generation with an in-memory cache and a stub LLM, AI insights (highlight validation, shared-explanation claims and quota, selection aliases), due-report orchestration (DB and push mocked), cron dispatch and deadline, `requireUser` (cookie vs bearer, 401/409) and the app-redirect allowlist, API client (incl. explain polling), formatting, markdown parser and highlighting, SQL splitter, category ↔ migration parity |
+| Unit (Vitest) | `test/`, `packages/core/test/` | Validation, periods and time zones, prompts, Gemini parsing, retries, report generation with an in-memory cache and a stub LLM, AI insights (highlight validation, shared-explanation claims and quota, selection aliases), due-report orchestration (DB and push mocked), cron dispatch and deadline, `requireUser` (cookie vs bearer, 401/409) and the app-redirect allowlist, API client (incl. explain polling), formatting, markdown parser and highlighting, SQL splitter, category ↔ migration parity, billing (RevenueCat subscriber → subscription status, webhook user ids, category caps, entitlement error codes) |
 | Mobile build | `npx expo export` in `apps/mobile` | The app bundles for iOS and Android; `tsc` checks it |
 | DB smoke | `scripts/smoke.ts` | Every DB helper against a real database, without destroying data |
 | Live LLM | `scripts/llm-live.ts` | One real provider round-trip |
@@ -317,12 +388,10 @@ The current seams were chosen with the planned features in mind:
   - `generateReport` already takes a cache and a provider. Swapping "web
     search" for "summarize clustered articles" means changing what fills the
     cache, not the report shape.
-- **Freemium.**
-  - Add a `plan` column (or a `subscriptions` table).
-  - Enforce limits (category count, delivery options) in
-    `parsePreferencesPatch` and the services, not in the UI.
-  - Custom cron time and timezone already work per user. Hourly scheduling
-    only needs the Vercel Pro schedule.
+- **Premium delivery time.** A per-user delivery hour is a natural
+  Premium extra: the per-user hour and timezone columns still exist, and
+  hourly scheduling only needs the Vercel Pro cron schedule plus a
+  `getUsersDueForReport` that reads them.
 - **Email delivery.** Add a `Notifier` interface beside `sendPush` and pick
   channels per user in `notifyReportReady`.
 - **Mobile notifications.**

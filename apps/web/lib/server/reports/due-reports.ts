@@ -8,6 +8,7 @@ import 'server-only';
 
 import type { CategorySlug } from '@panorist/core/categories';
 import { DELIVERY_TIMEZONE } from '@panorist/core/delivery';
+import type { PlanLimits } from '@panorist/core/features';
 import type { Frequency, ReportDraft, UserWithPreferences } from '@panorist/core/types';
 import { dbMarkdownCache } from '../db/markdown-cache.ts';
 import { saveReport } from '../db/reports.ts';
@@ -24,17 +25,26 @@ export type DueReportsResult =
   | { status: 'no-content' }
   | { status: 'generated'; dailyReportId: string | null; weeklyReportId: string | null };
 
-/** The frequencies (and their category lists) due for this user at `now`. */
+export type CategoryCaps = Pick<PlanLimits, 'maxDailyCategories' | 'maxWeeklyCategories'>;
+
+/**
+ * The frequencies (and their category lists) due for this user at `now`.
+ * With `caps` (the user's plan), only the first categories of each list are
+ * generated, so a downgraded reader's saved lists are kept but not all used.
+ */
 export function dueFrequencies(
   user: UserWithPreferences,
   now: Date,
+  caps?: CategoryCaps,
 ): { frequency: Frequency; categories: CategorySlug[] }[] {
+  const daily = user.dailyCategories.slice(0, caps?.maxDailyCategories);
+  const weekly = user.weeklyCategories.slice(0, caps?.maxWeeklyCategories);
   const due: { frequency: Frequency; categories: CategorySlug[] }[] = [];
-  if (user.dailyCategories.length > 0) {
-    due.push({ frequency: 'daily', categories: user.dailyCategories });
+  if (daily.length > 0) {
+    due.push({ frequency: 'daily', categories: daily });
   }
-  if (user.weeklyCategories.length > 0 && isLocalMonday(DELIVERY_TIMEZONE, now)) {
-    due.push({ frequency: 'weekly', categories: user.weeklyCategories });
+  if (weekly.length > 0 && isLocalMonday(DELIVERY_TIMEZONE, now)) {
+    due.push({ frequency: 'weekly', categories: weekly });
   }
   return due;
 }
@@ -42,9 +52,10 @@ export function dueFrequencies(
 export async function generateDueReports(
   user: UserWithPreferences,
   now: Date,
+  caps?: CategoryCaps,
   deps?: ReportGenerationDeps,
 ): Promise<DueReportsResult> {
-  const due = dueFrequencies(user, now);
+  const due = dueFrequencies(user, now, caps);
   if (due.length === 0) return { status: 'nothing-due' };
   const generationDeps = deps ?? {
     llm: getLlmProvider(),

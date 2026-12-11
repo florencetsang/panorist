@@ -9,6 +9,7 @@ import { ApiError } from '@panorist/core/api';
 import { INSIGHT_KIND_LABEL, INSIGHT_PAGE_SIZE } from '@panorist/core/insights';
 import type { InsightWire } from '@panorist/core/types';
 import { useSession } from '../auth/session.tsx';
+import { useFeatures } from '../lib/features.ts';
 import { useFocusLoad } from '../lib/use-load.ts';
 import { Button, Chip, Loading, Notice, Rule, Text } from '../ui/primitives.tsx';
 import { space, useTheme } from '../ui/theme.ts';
@@ -21,6 +22,9 @@ export function LibraryScreen() {
   const { color } = useTheme();
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>('all');
+  const { features } = useFeatures();
+  const canStar = features?.limits.libraryStars ?? false;
+  const libraryMax = features?.limits.libraryMax ?? null;
   const [open, setOpen] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -107,16 +111,29 @@ export function LibraryScreen() {
             </Text>
             <Text variant="display">Saved explanations</Text>
             <Text tone="muted">
-              Everything you’ve asked about. Star the ones you want to keep handy.
+              Everything you’ve asked about.
+              {canStar ? ' Star the ones you want to keep handy.' : ''}
             </Text>
-            <View style={{ flexDirection: 'row', gap: space(2) }}>
-              <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
-              <Chip
-                label="Starred"
-                selected={filter === 'starred'}
-                onPress={() => setFilter('starred')}
-              />
-            </View>
+            {libraryMax !== null && (
+              <Pressable accessibilityRole="link" onPress={() => router.push('/premium')}>
+                <Text variant="small" tone="faint">
+                  The Free plan shows your latest {libraryMax}.{' '}
+                  <Text variant="small" tone="accent">
+                    Premium keeps everything, with stars.
+                  </Text>
+                </Text>
+              </Pressable>
+            )}
+            {canStar && (
+              <View style={{ flexDirection: 'row', gap: space(2) }}>
+                <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+                <Chip
+                  label="Starred"
+                  selected={filter === 'starred'}
+                  onPress={() => setFilter('starred')}
+                />
+              </View>
+            )}
             {unavailable ? (
               <Notice>The library isn’t available on your plan.</Notice>
             ) : (

@@ -1,13 +1,16 @@
 /**
  * GET   /api/preferences — the caller joined with their preferences.
  * PATCH /api/preferences  body {patch} — partial update; returns the stored row.
+ *       403 (upgrade_required) when a category list exceeds the plan's cap.
  *
  * The user comes from the session (cookie or bearer JWT), never from input.
  */
 
 import { requireUser } from '../../../lib/server/auth/require-user.ts';
 import { getUserWithPreferences, updatePreferences } from '../../../lib/server/db/users.ts';
+import { featureUnavailable, getEntitlements } from '../../../lib/server/features.ts';
 import { jsonError, readJsonObject } from '../../../lib/server/http.ts';
+import { exceedsCategoryLimits } from '@panorist/core/features';
 import { isPlainObject, parsePreferencesPatch } from '@panorist/core/validation';
 
 export const dynamic = 'force-dynamic';
@@ -39,6 +42,9 @@ export async function PATCH(request: Request): Promise<Response> {
   if (typeof validated === 'string') return jsonError(400, validated);
 
   try {
+    const entitlements = await getEntitlements(user.id);
+    if (!entitlements) return jsonError(404, 'user not found');
+    if (exceedsCategoryLimits(validated, entitlements.limits)) return featureUnavailable();
     const updated = await updatePreferences(user.id, validated);
     return updated ? Response.json(updated) : jsonError(404, 'user not found');
   } catch (err) {

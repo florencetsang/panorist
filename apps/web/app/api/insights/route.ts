@@ -3,10 +3,12 @@
  *      — "All I need to know" (event) or "Tell me more" (term). The target
  *      must be one the server produced (a highlight or a resolved
  *      selection). 200 Insight · 202 {status:'pending'} while another
- *      request generates it (ask again) · 403 feature off · 429 daily limit.
+ *      request generates it (ask again) · 403 feature off (code
+ *      upgrade_required) · 429 daily opens (quota_reached) or AI limit
+ *      (ai_limit_reached).
  *      Saved to the library when that feature is on.
  * GET  /api/insights[?starred=1][&before=<id>] — the caller's library,
- *      newest first, 50 per page.
+ *      newest first, 50 per page (only the plan's newest `libraryMax`).
  */
 
 import { requireUser } from '../../../lib/server/auth/require-user.ts';
@@ -16,6 +18,7 @@ import {
   aiLimitReached,
   featureUnavailable,
   getEntitlements,
+  insightOpensReached,
 } from '../../../lib/server/features.ts';
 import { jsonError, readJsonObject } from '../../../lib/server/http.ts';
 import { explainForUser } from '../../../lib/server/insights/service.ts';
@@ -49,6 +52,8 @@ export async function POST(request: Request): Promise<Response> {
         return Response.json({ status: 'pending' }, { status: 202 });
       case 'quota-exceeded':
         return aiLimitReached();
+      case 'opens-exceeded':
+        return insightOpensReached();
       case 'unknown-target':
         return jsonError(404, 'nothing to explain for this key');
     }
@@ -73,6 +78,7 @@ export async function GET(request: Request): Promise<Response> {
     const insights = await listUserInsights(user.id, {
       starred: params.get('starred') === '1',
       before,
+      libraryMax: entitlements.limits.libraryMax,
     });
     return Response.json(insights);
   } catch (err) {
